@@ -1,4 +1,4 @@
-import type { DayName } from '../src/types.ts';
+import type { DayName } from '../types';
 
 const WEEKDAY_MAP: Record<string, DayName> = {
   Monday: 'Senin',
@@ -124,13 +124,12 @@ export function getDateRangeForPeriod(
   if (periode === 'mingguan') {
     const [y, m, d] = refDate.split('-').map((v) => Number.parseInt(v, 10));
     const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-    const dow = dt.getUTCDay(); // 0=Sun..6=Sat
+    const dow = dt.getUTCDay();
     const diffToMonday = dow === 0 ? -6 : 1 - dow;
     const startDate = addDays(refDate, diffToMonday);
     const endDate = addDays(startDate, 6);
     return { startDate, endDate };
   }
-  // bulanan
   const [y, m] = refDate.split('-').map((v) => Number.parseInt(v, 10));
   const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const mm = String(m).padStart(2, '0');

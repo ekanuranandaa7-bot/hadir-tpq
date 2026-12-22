@@ -268,7 +268,7 @@ export function QrDisplayView() {
             <div>
               <div className="flex items-center gap-2 text-xs text-zinc-500 mb-2">
                 <Clock className="w-4 h-4 text-lavender-700" />
-                <span>Waktu Server TPQ ({tzLabel(qrState?.timezone || 'Asia/Jakarta')})</span>
+                <span>Waktu TPQ ({tzLabel(qrState?.timezone || 'Asia/Jakarta')})</span>
               </div>
               <div className="font-mono text-3xl font-bold tabular-nums text-zinc-900">
                 {liveClock || qrState?.waktuSekarang || '--:--:--'}
@@ -291,7 +291,7 @@ export function QrDisplayView() {
             <div className="pt-5 border-t border-zinc-100 text-xs text-zinc-500 space-y-1.5">
               <div className="font-medium text-zinc-800">Ketentuan Keamanan QR</div>
               <p>• Satu QR berlaku untuk semua program dan shift.</p>
-              <p>• Token kedaluwarsa otomatis ditolak oleh server.</p>
+              <p>• Token kedaluwarsa otomatis ditolak oleh sistem.</p>
               <p>• Setiap sesi hanya dapat diabsen satu kali per hari.</p>
             </div>
           </div>

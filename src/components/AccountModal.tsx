@@ -45,7 +45,7 @@ export function AccountModal({ open, onClose }: { open: boolean; onClose: () => 
     <Modal
       open={open}
       title="Ubah Password Akun"
-      subtitle="Password disimpan dalam bentuk terenkripsi (scrypt) di server."
+      subtitle="Password disimpan dalam bentuk terenkripsi (SHA-256) di penyimpanan lokal browser."
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-4">

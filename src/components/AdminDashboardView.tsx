@@ -48,7 +48,7 @@ export function AdminDashboardView({
         title="Dashboard Administrator"
         subtitle={
           data
-            ? `${formatTanggalIndonesia(data.tanggalHariIni)} · Waktu server ${data.waktuSekarang} ${tzLabel(data.timezone)}`
+            ? `${formatTanggalIndonesia(data.tanggalHariIni)} · Waktu TPQ ${data.waktuSekarang} ${tzLabel(data.timezone)}`
             : 'Memuat ringkasan kehadiran TPQ Al-Hijrah...'
         }
         actions={

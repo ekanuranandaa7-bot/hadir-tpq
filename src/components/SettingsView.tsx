@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Save, Download, Upload, Database } from 'lucide-react';
 import type { AppSettings } from '../types';
-import { apiRequest, getAuthToken } from '../lib/api';
+import { apiRequest } from '../lib/api';
+import { exportLocalBackupJson } from '../lib/localStore';
 import { AlertBanner, FieldLabel, PageHeader, PrimaryButton, SecondaryButton, SelectInput, TextInput } from './ui';
 
 interface DbStats {
@@ -75,20 +76,12 @@ export function SettingsView({
   async function handleExportBackup() {
     setFeedback(null);
     try {
-      const token = getAuthToken();
-      const res = await fetch('/api/backup/export', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) {
-        throw new Error('Gagal mengunduh cadangan database.');
-      }
-      const blob = await res.blob();
+      const { filename, content } = await exportLocalBackupJson();
+      const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const disposition = res.headers.get('content-disposition') || '';
-      const match = disposition.match(/filename="([^"]+)"/);
-      a.download = match ? match[1] : 'backup-hadir-tpq.json';
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -207,7 +200,7 @@ export function SettingsView({
           <div>
             <h2 className="text-base font-semibold text-zinc-900">Penyimpanan &amp; Cadangan Database</h2>
             <p className="text-xs text-zinc-500 mt-0.5 leading-relaxed">
-              Seluruh data user, guru, jadwal, absensi, badal, dan koreksi disimpan permanen di disk server dengan penulisan atomik serta cadangan otomatis sebelum setiap perubahan.
+              Seluruh data user, guru, jadwal, absensi, badal, dan koreksi disimpan permanen di penyimpanan lokal browser (LocalStorage) beserta cadangan otomatis sebelum setiap perubahan. Gunakan Unduh Backup JSON untuk mencadangkan atau memindahkan data antar perangkat.
             </p>
           </div>
         </div>

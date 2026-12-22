@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AdminDashboardSummary, AppSettings, UserPublic } from './types';
 import { apiRequest, setAuthToken, setUnauthorizedHandler } from './lib/api';
+import { ensureLocalDatabaseReady } from './lib/localStore';
 import { LoginView } from './components/LoginView';
 import { AppShell } from './components/AppShell';
 import type { NavRoute } from './components/AppShell';
@@ -40,6 +41,10 @@ export default function App() {
     setRoute('dashboard');
     setPendingBadalCount(0);
     setPendingCorrectionCount(0);
+  }, []);
+
+  useEffect(() => {
+    void ensureLocalDatabaseReady();
   }, []);
 
   useEffect(() => {
