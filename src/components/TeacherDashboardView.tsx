@@ -264,7 +264,7 @@ export function TeacherDashboardView({
                           {b.programNama} · {b.shiftNama}
                         </div>
                         <div className="text-zinc-500 mt-0.5 truncate">
-                          {formatTanggalPendek(b.tanggal)} · ganti {b.guruDigantikanNama}
+                          {b.berulangHarian ? 'Setiap Hari' : formatTanggalPendek(b.tanggal)} · ganti {b.guruDigantikanNama}
                         </div>
                       </div>
                       <span className={`font-semibold shrink-0 ${approvalColor(b.status)}`}>

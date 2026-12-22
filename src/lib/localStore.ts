@@ -40,11 +40,15 @@ import {
   safeTimezone,
 } from './dateUtils';
 
-export const STORAGE_VERSION = 2;
+export const STORAGE_VERSION = 3;
 const DB_KEY = `hadir_tpq_db_v${STORAGE_VERSION}`;
 const DB_BACKUP_KEY = `hadir_tpq_db_v${STORAGE_VERSION}_backup`;
-const LEGACY_DB_KEY = 'hadir_tpq_db_v1';
-const LEGACY_DB_BACKUP_KEY = 'hadir_tpq_db_v1_backup';
+const LEGACY_DB_KEYS = [
+  'hadir_tpq_db_v2',
+  'hadir_tpq_db_v2_backup',
+  'hadir_tpq_db_v1',
+  'hadir_tpq_db_v1_backup',
+];
 
 const VALID_DAYS = new Set<DayName>(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']);
 const VALID_PROOF_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
@@ -54,7 +58,7 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const DEFAULT_ADMIN_USERNAME = 'Admin';
 const DEFAULT_ADMIN_PASSWORD = 'adminTPQAlHIJRAH2017-2025';
-const CURRENT_SEED_VERSION = 3;
+const CURRENT_SEED_VERSION = 4;
 const ALL_DAYS: DayName[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
 interface SeedScheduleSpec {
@@ -411,6 +415,72 @@ async function applyDefaultTeachersSeed(
   return { addedTeachers, updatedTeachers, addedSchedules };
 }
 
+function applyDefaultBadalSeed(db: LocalDatabaseSchema): { addedBadal: number } {
+  const nowIso = new Date().toISOString();
+  const guruDigantikan =
+    db.users.find((u) => u.id === 'guru-seed-mingyu') ||
+    db.users.find((u) => u.username.toLowerCase() === 'mingy');
+  const guruPengganti =
+    db.users.find((u) => u.id === 'guru-seed-keonho') ||
+    db.users.find((u) => u.username.toLowerCase() === 'keno');
+  const adminUser =
+    db.users.find((u) => u.role === 'admin' && u.status === 'aktif') ||
+    db.users.find((u) => u.role === 'admin');
+  const prog =
+    db.programs.find((p) => p.id === 'prog-tpq-pagi-sore') ||
+    db.programs.find((p) => p.nama.toLowerCase() === 'tpq pagi dan sore');
+  const shift =
+    db.shifts.find((sh) => sh.id === 'shift-sore') ||
+    db.shifts.find((sh) => sh.nama.toLowerCase() === 'sore');
+
+  if (!guruDigantikan || !guruPengganti || !adminUser || !prog || !shift) {
+    return { addedBadal: 0 };
+  }
+
+  const seedId = 'badal-seed-keonho-mingyu-sore';
+  const existing = db.badalRequests.find(
+    (b) =>
+      b.id === seedId ||
+      (b.guruPenggantiId === guruPengganti.id &&
+        b.guruDigantikanId === guruDigantikan.id &&
+        b.programId === prog.id &&
+        b.shiftId === shift.id &&
+        b.berulangHarian)
+  );
+  if (existing) {
+    if (existing.id === seedId) {
+      existing.status = 'disetujui';
+      existing.berulangHarian = true;
+      existing.jamMulai = '15:30';
+      existing.toleransiMenit = 15;
+      existing.updatedAt = nowIso;
+    }
+    return { addedBadal: 0 };
+  }
+
+  const seedBadal: BadalRequest = {
+    id: seedId,
+    guruPenggantiId: guruPengganti.id,
+    guruDigantikanId: guruDigantikan.id,
+    programId: prog.id,
+    shiftId: shift.id,
+    tanggal: '2025-01-01',
+    jamMulai: '15:30',
+    toleransiMenit: 15,
+    alasan: 'Penugasan guru badal bawaan untuk menggantikan sesi TPQ Sore Ustadz Mingyu Beaumont.',
+    catatanAdmin: 'Disetujui otomatis sebagai contoh penugasan Guru Badal harian.',
+    status: 'disetujui',
+    berulangHarian: true,
+    dibuatOlehId: adminUser.id,
+    diprosesOlehId: adminUser.id,
+    diprosesPada: nowIso,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  db.badalRequests.unshift(seedBadal);
+  return { addedBadal: 1 };
+}
+
 async function createInitialDb(): Promise<LocalDatabaseSchema> {
   const nowIso = new Date().toISOString();
   const tz = 'Asia/Jakarta';
@@ -455,7 +525,7 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
     aksi: 'INISIALISASI',
     entitas: 'Sistem',
     entitasId: null,
-    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 3 akun guru contoh beserta jadwal Senin–Minggu, 6 program mengajar, dan 4 kategori shift.',
+    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 3 akun guru contoh beserta jadwal Senin–Minggu, 1 penugasan Guru Badal aktif (Keonho menggantikan Mingyu - Sore), 6 program mengajar, dan 4 kategori shift.',
     timestamp: nowIso,
     tanggal: nowParts.tanggal,
     waktu: nowParts.waktu,
@@ -489,26 +559,33 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
   };
 
   await applyDefaultTeachersSeed(db, { syncPasswords: true });
+  applyDefaultBadalSeed(db);
   return db;
 }
 
-async function ensureSeedMigration(db: LocalDatabaseSchema, forceSync = false): Promise<LocalDatabaseSchema> {
+async function ensureSeedMigration(
+  db: LocalDatabaseSchema,
+  options: { forceSync?: boolean; syncPasswords?: boolean } = {}
+): Promise<LocalDatabaseSchema> {
   const needsUpgrade =
-    forceSync ||
+    options.forceSync ||
     (db.storageVersion ?? 1) < STORAGE_VERSION ||
     (db.seedVersion ?? 1) < CURRENT_SEED_VERSION;
   if (!needsUpgrade) return db;
 
+  const shouldSyncPasswords =
+    options.syncPasswords !== undefined ? options.syncPasswords : (db.storageVersion ?? 1) < 2;
   const { addedTeachers, updatedTeachers, addedSchedules } = await applyDefaultTeachersSeed(db, {
-    syncPasswords: true,
+    syncPasswords: shouldSyncPasswords,
   });
-  if (addedTeachers > 0 || updatedTeachers > 0 || addedSchedules > 0) {
+  const { addedBadal } = applyDefaultBadalSeed(db);
+  if (addedTeachers > 0 || updatedTeachers > 0 || addedSchedules > 0 || addedBadal > 0) {
     addAuditLog(
       db,
       { id: 'system', namaLengkap: 'Sistem HADIR TPQ', role: 'system' },
       'MIGRASI_STORAGE',
       'Sistem',
-      `Pembaruan penyimpanan ke v${STORAGE_VERSION}: ${addedTeachers} guru baru, ${updatedTeachers} akun disinkronkan, ${addedSchedules} jadwal ditambahkan.`
+      `Pembaruan penyimpanan ke v${STORAGE_VERSION}: ${addedTeachers} guru baru, ${updatedTeachers} akun disinkronkan, ${addedSchedules} jadwal ditambahkan, ${addedBadal} penugasan badal aktif.`
     );
   }
   writeStorage(db);
@@ -526,22 +603,25 @@ function tryReadNormalizedKey(key: string): LocalDatabaseSchema | null {
 }
 
 async function getDb(): Promise<LocalDatabaseSchema> {
-  // 1. Read latest versioned LocalStorage (v2)
+  // 1. Read latest versioned LocalStorage (v3)
   const current = tryReadNormalizedKey(DB_KEY);
   if (current) {
     return await ensureSeedMigration(current);
   }
 
-  // 2. Recover from v2 backup if primary v2 was corrupted
+  // 2. Recover from v3 backup if primary v3 was corrupted
   const currentBackup = tryReadNormalizedKey(DB_BACKUP_KEY);
   if (currentBackup) {
-    return await ensureSeedMigration(currentBackup, true);
+    return await ensureSeedMigration(currentBackup, { forceSync: true, syncPasswords: false });
   }
 
-  // 3. Migrate from legacy v1 storage (or v1 backup) so previous devices automatically get v2 & valid seed logins
-  const legacy = tryReadNormalizedKey(LEGACY_DB_KEY) || tryReadNormalizedKey(LEGACY_DB_BACKUP_KEY);
-  if (legacy) {
-    return await ensureSeedMigration(legacy, true);
+  // 3. Migrate from legacy storage (v2 -> v3 preserves user passwords; v1 -> v3 syncs default seed passwords)
+  for (const legacyKey of LEGACY_DB_KEYS) {
+    const legacy = tryReadNormalizedKey(legacyKey);
+    if (legacy) {
+      const fromV1 = legacyKey.includes('_v1');
+      return await ensureSeedMigration(legacy, { forceSync: true, syncPasswords: fromV1 });
+    }
   }
 
   // 4. Fresh initialization for new devices
@@ -837,7 +917,10 @@ function getEligibleSessionsForUser(
   }
 
   const badals = db.badalRequests.filter(
-    (b) => b.guruPenggantiId === userId && b.tanggal === tanggal && b.status === 'disetujui'
+    (b) =>
+      b.guruPenggantiId === userId &&
+      b.status === 'disetujui' &&
+      (b.berulangHarian ? tanggal >= b.tanggal : b.tanggal === tanggal)
   );
   for (const b of badals) {
     const prog = db.programs.find((p) => p.id === b.programId);
@@ -1710,7 +1793,12 @@ export async function dispatchLocalRequest<T>(
     }
     return list
       .map((b) => enrichBadal(db, b))
-      .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.createdAt.localeCompare(a.createdAt)) as T;
+      .sort((a, b) => {
+        if (Boolean(a.berulangHarian) !== Boolean(b.berulangHarian)) {
+          return a.berulangHarian ? -1 : 1;
+        }
+        return b.tanggal.localeCompare(a.tanggal) || b.createdAt.localeCompare(a.createdAt);
+      }) as T;
   }
 
   if (method === 'POST' && pathname === '/api/badal') {
@@ -2049,8 +2137,17 @@ export async function dispatchLocalRequest<T>(
         .slice(0, 10)
         .map((c) => enrichCorrection(db, c)),
       badalAktif: db.badalRequests
-        .filter((b) => (b.guruPenggantiId === authUser.id || b.guruDigantikanId === authUser.id) && b.tanggal >= addDays(nowParts.tanggal, -7))
-        .sort((a, b) => b.tanggal.localeCompare(a.tanggal))
+        .filter(
+          (b) =>
+            (b.guruPenggantiId === authUser.id || b.guruDigantikanId === authUser.id) &&
+            (Boolean(b.berulangHarian) || b.tanggal >= addDays(nowParts.tanggal, -7))
+        )
+        .sort((a, b) => {
+          if (Boolean(a.berulangHarian) !== Boolean(b.berulangHarian)) {
+            return a.berulangHarian ? -1 : 1;
+          }
+          return b.tanggal.localeCompare(a.tanggal);
+        })
         .slice(0, 15)
         .map((b) => enrichBadal(db, b)),
     };
@@ -2121,13 +2218,14 @@ export async function dispatchLocalRequest<T>(
             }
           }
         } else {
-          scheduledCount = db.badalRequests.filter((b) => {
-            if (b.guruPenggantiId !== t.id || b.status !== 'disetujui') return false;
-            if (b.tanggal < startDate || b.tanggal > endDate) return false;
-            if (programFilter && b.programId !== programFilter) return false;
-            if (shiftFilter && b.shiftId !== shiftFilter) return false;
-            return true;
-          }).length;
+          for (const d of allDates) {
+            scheduledCount += db.badalRequests.filter((b) => {
+              if (b.guruPenggantiId !== t.id || b.status !== 'disetujui') return false;
+              if (programFilter && b.programId !== programFilter) return false;
+              if (shiftFilter && b.shiftId !== shiftFilter) return false;
+              return b.berulangHarian ? d >= b.tanggal : b.tanggal === d;
+            }).length;
+          }
         }
 
         if (tAtt.length === 0 && (jenis === 'Badal' ? scheduledCount === 0 : !guruFilter && scheduledCount === 0)) {

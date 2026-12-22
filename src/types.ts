@@ -76,6 +76,7 @@ export interface BadalRequest {
   alasan: string;
   catatanAdmin: string;
   status: ApprovalStatus;
+  berulangHarian?: boolean;
   dibuatOlehId: string;
   dibuatOlehNama?: string;
   diprosesOlehId?: string | null;

@@ -240,7 +240,11 @@ export function BadalView({
                 {items.map((b) => (
                   <tr key={b.id} className="hover:bg-lavender-50/40">
                     <td className="py-3 px-4 text-xs tabular-nums text-zinc-700 whitespace-nowrap">
-                      {formatTanggalPendek(b.tanggal)}
+                      {b.berulangHarian ? (
+                        <span className="font-medium text-lavender-700">Setiap Hari</span>
+                      ) : (
+                        formatTanggalPendek(b.tanggal)
+                      )}
                     </td>
                     <td className="py-3 px-4 font-medium text-zinc-900 whitespace-nowrap">
                       {b.guruPenggantiNama}
