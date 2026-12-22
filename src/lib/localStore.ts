@@ -23,6 +23,7 @@ import type {
 } from '../types';
 import {
   hashPassword,
+  isSha256HashFormat,
   maskEncryptedPassword,
   randomId,
   syncQrTokenForBucket,
@@ -39,8 +40,11 @@ import {
   safeTimezone,
 } from './dateUtils';
 
-const DB_KEY = 'hadir_tpq_db_v1';
-const DB_BACKUP_KEY = 'hadir_tpq_db_v1_backup';
+export const STORAGE_VERSION = 2;
+const DB_KEY = `hadir_tpq_db_v${STORAGE_VERSION}`;
+const DB_BACKUP_KEY = `hadir_tpq_db_v${STORAGE_VERSION}_backup`;
+const LEGACY_DB_KEY = 'hadir_tpq_db_v1';
+const LEGACY_DB_BACKUP_KEY = 'hadir_tpq_db_v1_backup';
 
 const VALID_DAYS = new Set<DayName>(['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu']);
 const VALID_PROOF_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'application/pdf']);
@@ -50,7 +54,7 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const DEFAULT_ADMIN_USERNAME = 'Admin';
 const DEFAULT_ADMIN_PASSWORD = 'adminTPQAlHIJRAH2017-2025';
-const CURRENT_SEED_VERSION = 2;
+const CURRENT_SEED_VERSION = 3;
 const ALL_DAYS: DayName[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
 interface SeedScheduleSpec {
@@ -179,6 +183,7 @@ export interface LocalDatabaseSchema {
     programSeq: number;
     shiftSeq: number;
   };
+  storageVersion?: number;
   seedVersion?: number;
 }
 
@@ -262,6 +267,7 @@ function normalizeDb(raw: unknown): LocalDatabaseSchema | null {
       programSeq: Math.max(Number(parsed.counters?.programSeq) || 0, programs.length),
       shiftSeq: Math.max(Number(parsed.counters?.shiftSeq) || 0, shifts.length),
     },
+    storageVersion: typeof parsed.storageVersion === 'number' ? parsed.storageVersion : 1,
     seedVersion: typeof parsed.seedVersion === 'number' ? parsed.seedVersion : 1,
   };
 }
@@ -289,11 +295,41 @@ function writeStorage(db: LocalDatabaseSchema): void {
   }
 }
 
-async function applyDefaultTeachersSeed(db: LocalDatabaseSchema): Promise<{ addedTeachers: number; addedSchedules: number }> {
+async function applyDefaultTeachersSeed(
+  db: LocalDatabaseSchema,
+  options: { syncPasswords?: boolean } = {}
+): Promise<{ addedTeachers: number; updatedTeachers: number; addedSchedules: number }> {
   const nowIso = new Date().toISOString();
   const nowParts = getNowInTimezone(db.settings.timezone);
   let addedTeachers = 0;
+  let updatedTeachers = 0;
   let addedSchedules = 0;
+
+  // Ensure default Admin exists with a valid SHA-256 hash
+  const adminUser = db.users.find(
+    (u) => u.role === 'admin' && u.username.toLowerCase() === DEFAULT_ADMIN_USERNAME.toLowerCase()
+  );
+  if (!adminUser) {
+    db.users.unshift({
+      id: randomId(),
+      guruCode: 'ADM-001',
+      namaLengkap: 'Administrator TPQ',
+      username: DEFAULT_ADMIN_USERNAME,
+      passwordHash: await hashPassword(DEFAULT_ADMIN_PASSWORD),
+      role: 'admin',
+      status: 'aktif',
+      nomorHp: '',
+      catatan: 'Akun administrator bawaan sistem HADIR TPQ Al-Hijrah',
+      tanggalPendaftaran: nowParts.tanggal,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  } else if (!isSha256HashFormat(adminUser.passwordHash)) {
+    adminUser.passwordHash = await hashPassword(DEFAULT_ADMIN_PASSWORD);
+    adminUser.status = 'aktif';
+    adminUser.updatedAt = nowIso;
+    updatedTeachers += 1;
+  }
 
   for (const spec of DEFAULT_SEED_TEACHERS) {
     let user = db.users.find((u) => u.username.toLowerCase() === spec.username.toLowerCase());
@@ -315,6 +351,17 @@ async function applyDefaultTeachersSeed(db: LocalDatabaseSchema): Promise<{ adde
       };
       db.users.push(user);
       addedTeachers += 1;
+    } else if (
+      options.syncPasswords ||
+      !isSha256HashFormat(user.passwordHash) ||
+      !(await verifyPassword(spec.password, user.passwordHash))
+    ) {
+      user.namaLengkap = spec.namaLengkap;
+      user.role = 'guru';
+      user.status = 'aktif';
+      user.passwordHash = await hashPassword(spec.password);
+      user.updatedAt = nowIso;
+      updatedTeachers += 1;
     }
 
     for (const sch of spec.schedules) {
@@ -326,7 +373,7 @@ async function applyDefaultTeachersSeed(db: LocalDatabaseSchema): Promise<{ adde
         db.shifts.find((sh) => sh.nama.toLowerCase() === sch.shiftNama.toLowerCase());
       if (!prog || !shift) continue;
 
-      const exists = db.schedules.some(
+      const exists = db.schedules.find(
         (s) =>
           s.id === sch.id ||
           (s.guruId === user!.id &&
@@ -350,12 +397,18 @@ async function applyDefaultTeachersSeed(db: LocalDatabaseSchema): Promise<{ adde
           updatedAt: nowIso,
         });
         addedSchedules += 1;
+      } else if (options.syncPasswords && (exists.status !== 'aktif' || exists.hariBertugas.length < ALL_DAYS.length)) {
+        exists.status = 'aktif';
+        exists.hariBertugas = [...ALL_DAYS];
+        exists.tanggalAkhir = null;
+        exists.updatedAt = nowIso;
       }
     }
   }
 
+  db.storageVersion = STORAGE_VERSION;
   db.seedVersion = CURRENT_SEED_VERSION;
-  return { addedTeachers, addedSchedules };
+  return { addedTeachers, updatedTeachers, addedSchedules };
 }
 
 async function createInitialDb(): Promise<LocalDatabaseSchema> {
@@ -431,64 +484,78 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
       programSeq: 6,
       shiftSeq: 4,
     },
+    storageVersion: STORAGE_VERSION,
     seedVersion: CURRENT_SEED_VERSION,
   };
 
-  await applyDefaultTeachersSeed(db);
+  await applyDefaultTeachersSeed(db, { syncPasswords: true });
   return db;
 }
 
-async function ensureSeedMigration(db: LocalDatabaseSchema): Promise<LocalDatabaseSchema> {
-  if ((db.seedVersion ?? 1) >= CURRENT_SEED_VERSION) return db;
-  const { addedTeachers, addedSchedules } = await applyDefaultTeachersSeed(db);
-  if (addedTeachers > 0 || addedSchedules > 0) {
+async function ensureSeedMigration(db: LocalDatabaseSchema, forceSync = false): Promise<LocalDatabaseSchema> {
+  const needsUpgrade =
+    forceSync ||
+    (db.storageVersion ?? 1) < STORAGE_VERSION ||
+    (db.seedVersion ?? 1) < CURRENT_SEED_VERSION;
+  if (!needsUpgrade) return db;
+
+  const { addedTeachers, updatedTeachers, addedSchedules } = await applyDefaultTeachersSeed(db, {
+    syncPasswords: true,
+  });
+  if (addedTeachers > 0 || updatedTeachers > 0 || addedSchedules > 0) {
     addAuditLog(
       db,
       { id: 'system', namaLengkap: 'Sistem HADIR TPQ', role: 'system' },
-      'SEED_DATA_GURU',
+      'MIGRASI_STORAGE',
       'Sistem',
-      `Menambahkan ${addedTeachers} akun guru contoh dan ${addedSchedules} jadwal mengajar harian (Senin–Minggu).`
+      `Pembaruan penyimpanan ke v${STORAGE_VERSION}: ${addedTeachers} guru baru, ${updatedTeachers} akun disinkronkan, ${addedSchedules} jadwal ditambahkan.`
     );
   }
   writeStorage(db);
   return db;
 }
 
+function tryReadNormalizedKey(key: string): LocalDatabaseSchema | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    return normalizeDb(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 async function getDb(): Promise<LocalDatabaseSchema> {
-  // Always read latest from localStorage so multi-tab updates stay in sync
-  try {
-    const raw = localStorage.getItem(DB_KEY);
-    if (raw) {
-      const parsed = normalizeDb(JSON.parse(raw));
-      if (parsed) return await ensureSeedMigration(parsed);
-    }
-  } catch {
-    // Attempt backup recovery below
+  // 1. Read latest versioned LocalStorage (v2)
+  const current = tryReadNormalizedKey(DB_KEY);
+  if (current) {
+    return await ensureSeedMigration(current);
   }
 
-  try {
-    const backupRaw = localStorage.getItem(DB_BACKUP_KEY);
-    if (backupRaw) {
-      const recovered = normalizeDb(JSON.parse(backupRaw));
-      if (recovered) {
-        await ensureSeedMigration(recovered);
-        writeStorage(recovered);
-        return recovered;
-      }
-    }
-  } catch {
-    // Fall through to initial creation
+  // 2. Recover from v2 backup if primary v2 was corrupted
+  const currentBackup = tryReadNormalizedKey(DB_BACKUP_KEY);
+  if (currentBackup) {
+    return await ensureSeedMigration(currentBackup, true);
   }
 
+  // 3. Migrate from legacy v1 storage (or v1 backup) so previous devices automatically get v2 & valid seed logins
+  const legacy = tryReadNormalizedKey(LEGACY_DB_KEY) || tryReadNormalizedKey(LEGACY_DB_BACKUP_KEY);
+  if (legacy) {
+    return await ensureSeedMigration(legacy, true);
+  }
+
+  // 4. Fresh initialization for new devices
   if (!initPromise) {
-    initPromise = createInitialDb().then((fresh) => {
-      writeStorage(fresh);
-      return fresh;
-    });
+    initPromise = createInitialDb()
+      .then((fresh) => {
+        writeStorage(fresh);
+        return fresh;
+      })
+      .finally(() => {
+        initPromise = null;
+      });
   }
-  const db = await initPromise;
-  initPromise = null;
-  return db;
+  return await initPromise;
 }
 
 function toPublicUser(u: StoredUser): UserPublic {
@@ -821,7 +888,7 @@ function validateProofFile(raw: unknown): CorrectionProof | null {
 
 function getDbStats(db: LocalDatabaseSchema) {
   return {
-    storageFile: 'LocalStorage browser (hadir_tpq_db_v1)',
+    storageFile: `LocalStorage browser (${DB_KEY})`,
     hasBackup: Boolean(localStorage.getItem(DB_BACKUP_KEY)),
     totalUsers: db.users.length,
     totalTeachers: db.users.filter((u) => u.role === 'guru').length,
