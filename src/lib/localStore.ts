@@ -40,10 +40,12 @@ import {
   safeTimezone,
 } from './dateUtils';
 
-export const STORAGE_VERSION = 3;
+export const STORAGE_VERSION = 4;
 const DB_KEY = `hadir_tpq_db_v${STORAGE_VERSION}`;
 const DB_BACKUP_KEY = `hadir_tpq_db_v${STORAGE_VERSION}_backup`;
 const LEGACY_DB_KEYS = [
+  'hadir_tpq_db_v3',
+  'hadir_tpq_db_v3_backup',
   'hadir_tpq_db_v2',
   'hadir_tpq_db_v2_backup',
   'hadir_tpq_db_v1',
@@ -58,7 +60,7 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const DEFAULT_ADMIN_USERNAME = 'Admin';
 const DEFAULT_ADMIN_PASSWORD = 'adminTPQAlHIJRAH2017-2025';
-const CURRENT_SEED_VERSION = 4;
+const CURRENT_SEED_VERSION = 5;
 const ALL_DAYS: DayName[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
 interface SeedScheduleSpec {
@@ -481,6 +483,190 @@ function applyDefaultBadalSeed(db: LocalDatabaseSchema): { addedBadal: number } 
   return { addedBadal: 1 };
 }
 
+function applyDefaultAttendanceAndCorrectionSeed(
+  db: LocalDatabaseSchema
+): { addedAttendances: number; addedCorrections: number } {
+  const nowParts = getNowInTimezone(db.settings.timezone);
+  const today = nowParts.tanggal;
+  const yesterday = addDays(today, -1);
+  const twoDaysAgo = addDays(today, -2);
+  const targetDates = [today, yesterday, twoDaysAgo];
+  const nowIso = new Date().toISOString();
+
+  const adminUser =
+    db.users.find((u) => u.role === 'admin' && u.status === 'aktif') ||
+    db.users.find((u) => u.role === 'admin');
+  const mingy =
+    db.users.find((u) => u.id === 'guru-seed-mingyu') ||
+    db.users.find((u) => u.username.toLowerCase() === 'mingy');
+  const keno =
+    db.users.find((u) => u.id === 'guru-seed-keonho') ||
+    db.users.find((u) => u.username.toLowerCase() === 'keno');
+  const koko =
+    db.users.find((u) => u.id === 'guru-seed-jungkook') ||
+    db.users.find((u) => u.username.toLowerCase() === 'koko');
+
+  const progPagiSore =
+    db.programs.find((p) => p.id === 'prog-tpq-pagi-sore') ||
+    db.programs.find((p) => p.nama.toLowerCase() === 'tpq pagi dan sore');
+  const progPraSd =
+    db.programs.find((p) => p.id === 'prog-pra-sd') ||
+    db.programs.find((p) => p.nama.toLowerCase() === 'pra sd');
+  const progSiang =
+    db.programs.find((p) => p.id === 'prog-tpq-siang') ||
+    db.programs.find((p) => p.nama.toLowerCase() === 'tpq siang');
+
+  const shiftPagi =
+    db.shifts.find((s) => s.id === 'shift-pagi') ||
+    db.shifts.find((s) => s.nama.toLowerCase() === 'pagi');
+  const shiftSiang =
+    db.shifts.find((s) => s.id === 'shift-siang') ||
+    db.shifts.find((s) => s.nama.toLowerCase() === 'siang');
+  const shiftSore =
+    db.shifts.find((s) => s.id === 'shift-sore') ||
+    db.shifts.find((s) => s.nama.toLowerCase() === 'sore');
+
+  let addedCorrections = 0;
+  let addedAttendances = 0;
+
+  // 1. Approved Correction Seed for koko (TPQ Siang - Shift Siang, yesterday)
+  const seedCorrId = 'corr-seed-koko-siang';
+  const corrAlasan =
+    'Lupa melakukan scan QR saat jam masuk karena langsung mendampingi santri setoran hafalan';
+  const corrCatatanAdmin =
+    'Disetujui oleh Administrator. Kehadiran telah diverifikasi dan dicatat sebagai Hadir tepat waktu.';
+
+  if (koko && adminUser && progSiang && shiftSiang) {
+    const existingCorr = db.corrections.find((c) => c.id === seedCorrId);
+    if (!existingCorr) {
+      const corr: CorrectionRequest = {
+        id: seedCorrId,
+        guruId: koko.id,
+        programId: progSiang.id,
+        shiftId: shiftSiang.id,
+        tanggal: yesterday,
+        kategoriAlasan: 'Lupa melakukan scan',
+        alasan: corrAlasan,
+        statusDiajukan: 'Hadir',
+        bukti: null,
+        status: 'disetujui',
+        catatanAdmin: corrCatatanAdmin,
+        diprosesOlehId: adminUser.id,
+        diprosesPada: nowIso,
+        createdAt: `${yesterday}T14:10:00.000Z`,
+        updatedAt: nowIso,
+      };
+      db.corrections.unshift(corr);
+      addedCorrections += 1;
+
+      if (!db.auditLogs.some((l) => l.entitasId === seedCorrId && l.aksi === 'AJUKAN_KOREKSI')) {
+        db.auditLogs.unshift({
+          id: randomId(),
+          actorId: koko.id,
+          actorNama: koko.namaLengkap,
+          actorRole: koko.role,
+          aksi: 'AJUKAN_KOREKSI',
+          entitas: 'Koreksi Absensi',
+          entitasId: seedCorrId,
+          detail: `${koko.namaLengkap} mengajukan koreksi Hadir (${progSiang.nama} - ${shiftSiang.nama}, ${yesterday}): Lupa melakukan scan — ${corrAlasan}.`,
+          timestamp: `${yesterday}T14:10:00.000Z`,
+          tanggal: yesterday,
+          waktu: '14:10:00',
+        });
+      }
+      if (!db.auditLogs.some((l) => l.entitasId === seedCorrId && l.aksi === 'SETUJUI_KOREKSI')) {
+        db.auditLogs.unshift({
+          id: randomId(),
+          actorId: adminUser.id,
+          actorNama: adminUser.namaLengkap,
+          actorRole: adminUser.role,
+          aksi: 'SETUJUI_KOREKSI',
+          entitas: 'Koreksi Absensi',
+          entitasId: seedCorrId,
+          detail: `Administrator menyetujui koreksi absensi ${koko.namaLengkap} (${progSiang.nama} - ${shiftSiang.nama}, ${yesterday}) menjadi Hadir. Catatan: ${corrCatatanAdmin}`,
+          timestamp: `${yesterday}T15:00:00.000Z`,
+          tanggal: yesterday,
+          waktu: '15:00:00',
+        });
+      }
+    }
+  }
+
+  // 2. Regular "Hadir" Attendance Seed for all 3 teachers (today, yesterday, 2 days ago)
+  // NOTE: Intentionally do NOT seed keno's Badal Sore attendance today so Badal stays ready to scan QR.
+  const qrTokenSeed = syncQrTokenForBucket(Math.floor(Date.now() / 300000), 0);
+  const sessionSpecs = [
+    mingy && progPagiSore && shiftPagi
+      ? { key: 'mingy-pagi', user: mingy, prog: progPagiSore, shift: shiftPagi, schedId: 'sched-seed-mingyu-pagi', jamMulai: '06:30', scanTime: '06:24:15' }
+      : null,
+    mingy && progPagiSore && shiftSore
+      ? { key: 'mingy-sore', user: mingy, prog: progPagiSore, shift: shiftSore, schedId: 'sched-seed-mingyu-sore', jamMulai: '15:30', scanTime: '15:25:40' }
+      : null,
+    keno && progPraSd && shiftPagi
+      ? { key: 'keno-pagi', user: keno, prog: progPraSd, shift: shiftPagi, schedId: 'sched-seed-keonho-pagi', jamMulai: '10:45', scanTime: '10:39:12' }
+      : null,
+    koko && progSiang && shiftSiang
+      ? { key: 'koko-siang', user: koko, prog: progSiang, shift: shiftSiang, schedId: 'sched-seed-jungkook-siang', jamMulai: '13:30', scanTime: '13:26:08' }
+      : null,
+  ].filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  for (const tanggal of targetDates) {
+    const hari = getDayNameForDateString(tanggal);
+    for (const spec of sessionSpecs) {
+      const attId = `att-seed-${spec.key}-${tanggal}`;
+      const exists = db.attendances.some(
+        (a) =>
+          a.id === attId ||
+          (a.guruId === spec.user.id &&
+            a.tanggal === tanggal &&
+            a.jenis === 'Reguler' &&
+            a.programId === spec.prog.id &&
+            a.shiftId === spec.shift.id)
+      );
+      if (exists) continue;
+
+      const isKokoYesterdayCorr = spec.key === 'koko-siang' && tanggal === yesterday;
+      const sched = db.schedules.find(
+        (s) => s.guruId === spec.user.id && s.programId === spec.prog.id && s.shiftId === spec.shift.id
+      );
+
+      db.attendances.unshift({
+        id: attId,
+        guruId: spec.user.id,
+        guruNama: spec.user.namaLengkap,
+        guruCode: spec.user.guruCode,
+        programId: spec.prog.id,
+        programNama: spec.prog.nama,
+        shiftId: spec.shift.id,
+        shiftNama: spec.shift.nama,
+        tanggal,
+        hari,
+        jenis: 'Reguler',
+        refType: isKokoYesterdayCorr ? 'correction' : 'schedule',
+        refId: isKokoYesterdayCorr ? seedCorrId : sched?.id || spec.schedId,
+        jamMulaiJadwal: sched?.jamMulai || spec.jamMulai,
+        toleransiMenit: sched?.toleransiMenit ?? 15,
+        waktuScan: isKokoYesterdayCorr ? '13:45:00' : spec.scanTime,
+        timestampScan: `${tanggal}T${isKokoYesterdayCorr ? '13:45:00' : spec.scanTime}.000Z`,
+        status: 'Hadir',
+        menitTerlambat: 0,
+        guruDigantikanId: null,
+        guruDigantikanNama: null,
+        qrTokenUsed: isKokoYesterdayCorr ? null : qrTokenSeed,
+        keterangan: isKokoYesterdayCorr
+          ? `Dicatat melalui koreksi disetujui: Lupa melakukan scan — ${corrAlasan}`
+          : 'Absensi QR mandiri tepat sesi',
+        koreksiId: isKokoYesterdayCorr ? seedCorrId : null,
+        createdAt: `${tanggal}T${isKokoYesterdayCorr ? '15:00:00' : spec.scanTime}.000Z`,
+        updatedAt: nowIso,
+      });
+      addedAttendances += 1;
+    }
+  }
+
+  return { addedAttendances, addedCorrections };
+}
+
 async function createInitialDb(): Promise<LocalDatabaseSchema> {
   const nowIso = new Date().toISOString();
   const tz = 'Asia/Jakarta';
@@ -525,7 +711,7 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
     aksi: 'INISIALISASI',
     entitas: 'Sistem',
     entitasId: null,
-    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 3 akun guru contoh beserta jadwal Senin–Minggu, 1 penugasan Guru Badal aktif (Keonho menggantikan Mingyu - Sore), 6 program mengajar, dan 4 kategori shift.',
+    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 3 akun guru contoh beserta jadwal Senin–Minggu, 1 penugasan Guru Badal aktif (Keonho menggantikan Mingyu - Sore), riwayat Hadir 3 hari terakhir, 1 koreksi disetujui, 6 program mengajar, dan 4 kategori shift.',
     timestamp: nowIso,
     tanggal: nowParts.tanggal,
     waktu: nowParts.waktu,
@@ -560,6 +746,7 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
 
   await applyDefaultTeachersSeed(db, { syncPasswords: true });
   applyDefaultBadalSeed(db);
+  applyDefaultAttendanceAndCorrectionSeed(db);
   return db;
 }
 
@@ -579,13 +766,14 @@ async function ensureSeedMigration(
     syncPasswords: shouldSyncPasswords,
   });
   const { addedBadal } = applyDefaultBadalSeed(db);
-  if (addedTeachers > 0 || updatedTeachers > 0 || addedSchedules > 0 || addedBadal > 0) {
+  const { addedAttendances, addedCorrections } = applyDefaultAttendanceAndCorrectionSeed(db);
+  if (addedTeachers > 0 || updatedTeachers > 0 || addedSchedules > 0 || addedBadal > 0 || addedAttendances > 0 || addedCorrections > 0) {
     addAuditLog(
       db,
       { id: 'system', namaLengkap: 'Sistem HADIR TPQ', role: 'system' },
       'MIGRASI_STORAGE',
       'Sistem',
-      `Pembaruan penyimpanan ke v${STORAGE_VERSION}: ${addedTeachers} guru baru, ${updatedTeachers} akun disinkronkan, ${addedSchedules} jadwal ditambahkan, ${addedBadal} penugasan badal aktif.`
+      `Pembaruan penyimpanan ke v${STORAGE_VERSION}: ${addedTeachers} guru baru, ${updatedTeachers} akun disinkronkan, ${addedSchedules} jadwal, ${addedBadal} badal aktif, ${addedAttendances} absensi Hadir, ${addedCorrections} koreksi disetujui.`
     );
   }
   writeStorage(db);
