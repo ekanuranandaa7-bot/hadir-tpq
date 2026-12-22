@@ -50,6 +50,93 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const DEFAULT_ADMIN_USERNAME = 'Admin';
 const DEFAULT_ADMIN_PASSWORD = 'adminTPQAlHIJRAH2017-2025';
+const CURRENT_SEED_VERSION = 2;
+const ALL_DAYS: DayName[] = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+
+interface SeedScheduleSpec {
+  id: string;
+  programId: string;
+  programNama: string;
+  shiftId: string;
+  shiftNama: string;
+  jamMulai: string;
+  toleransiMenit: number;
+}
+
+interface SeedTeacherSpec {
+  id: string;
+  namaLengkap: string;
+  username: string;
+  password: string;
+  catatan: string;
+  schedules: SeedScheduleSpec[];
+}
+
+const DEFAULT_SEED_TEACHERS: SeedTeacherSpec[] = [
+  {
+    id: 'guru-seed-mingyu',
+    namaLengkap: 'Ustadz Mingyu Beaumont',
+    username: 'mingy',
+    password: '26051997',
+    catatan: 'Akun guru bawaan sistem (TPQ Pagi dan Sore)',
+    schedules: [
+      {
+        id: 'sched-seed-mingyu-pagi',
+        programId: 'prog-tpq-pagi-sore',
+        programNama: 'TPQ Pagi dan Sore',
+        shiftId: 'shift-pagi',
+        shiftNama: 'Pagi',
+        jamMulai: '06:30',
+        toleransiMenit: 15,
+      },
+      {
+        id: 'sched-seed-mingyu-sore',
+        programId: 'prog-tpq-pagi-sore',
+        programNama: 'TPQ Pagi dan Sore',
+        shiftId: 'shift-sore',
+        shiftNama: 'Sore',
+        jamMulai: '15:30',
+        toleransiMenit: 15,
+      },
+    ],
+  },
+  {
+    id: 'guru-seed-keonho',
+    namaLengkap: 'Ustadz Keonho Hawthorne',
+    username: 'keno',
+    password: '140209',
+    catatan: 'Akun guru bawaan sistem (Pra SD)',
+    schedules: [
+      {
+        id: 'sched-seed-keonho-pagi',
+        programId: 'prog-pra-sd',
+        programNama: 'Pra SD',
+        shiftId: 'shift-pagi',
+        shiftNama: 'Pagi',
+        jamMulai: '10:45',
+        toleransiMenit: 15,
+      },
+    ],
+  },
+  {
+    id: 'guru-seed-jungkook',
+    namaLengkap: 'Ustadz Jungkook Von Berg',
+    username: 'koko',
+    password: '06131997',
+    catatan: 'Akun guru bawaan sistem (TPQ Siang)',
+    schedules: [
+      {
+        id: 'sched-seed-jungkook-siang',
+        programId: 'prog-tpq-siang',
+        programNama: 'TPQ Siang',
+        shiftId: 'shift-siang',
+        shiftNama: 'Siang',
+        jamMulai: '13:30',
+        toleransiMenit: 15,
+      },
+    ],
+  },
+];
 
 export interface StoredUser {
   id: string;
@@ -92,6 +179,7 @@ export interface LocalDatabaseSchema {
     programSeq: number;
     shiftSeq: number;
   };
+  seedVersion?: number;
 }
 
 export class LocalStoreError extends Error {
@@ -174,6 +262,7 @@ function normalizeDb(raw: unknown): LocalDatabaseSchema | null {
       programSeq: Math.max(Number(parsed.counters?.programSeq) || 0, programs.length),
       shiftSeq: Math.max(Number(parsed.counters?.shiftSeq) || 0, shifts.length),
     },
+    seedVersion: typeof parsed.seedVersion === 'number' ? parsed.seedVersion : 1,
   };
 }
 
@@ -198,6 +287,75 @@ function writeStorage(db: LocalDatabaseSchema): void {
       507
     );
   }
+}
+
+async function applyDefaultTeachersSeed(db: LocalDatabaseSchema): Promise<{ addedTeachers: number; addedSchedules: number }> {
+  const nowIso = new Date().toISOString();
+  const nowParts = getNowInTimezone(db.settings.timezone);
+  let addedTeachers = 0;
+  let addedSchedules = 0;
+
+  for (const spec of DEFAULT_SEED_TEACHERS) {
+    let user = db.users.find((u) => u.username.toLowerCase() === spec.username.toLowerCase());
+    if (!user) {
+      db.counters.guruSeq += 1;
+      user = {
+        id: spec.id,
+        guruCode: `GR-${String(db.counters.guruSeq).padStart(3, '0')}`,
+        namaLengkap: spec.namaLengkap,
+        username: spec.username,
+        passwordHash: await hashPassword(spec.password),
+        role: 'guru',
+        status: 'aktif',
+        nomorHp: '',
+        catatan: spec.catatan,
+        tanggalPendaftaran: nowParts.tanggal,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.users.push(user);
+      addedTeachers += 1;
+    }
+
+    for (const sch of spec.schedules) {
+      const prog =
+        db.programs.find((p) => p.id === sch.programId) ||
+        db.programs.find((p) => p.nama.toLowerCase() === sch.programNama.toLowerCase());
+      const shift =
+        db.shifts.find((sh) => sh.id === sch.shiftId) ||
+        db.shifts.find((sh) => sh.nama.toLowerCase() === sch.shiftNama.toLowerCase());
+      if (!prog || !shift) continue;
+
+      const exists = db.schedules.some(
+        (s) =>
+          s.id === sch.id ||
+          (s.guruId === user!.id &&
+            s.programId === prog.id &&
+            s.shiftId === shift.id &&
+            s.jamMulai === sch.jamMulai)
+      );
+      if (!exists) {
+        db.schedules.push({
+          id: sch.id,
+          guruId: user.id,
+          programId: prog.id,
+          shiftId: shift.id,
+          hariBertugas: [...ALL_DAYS],
+          tanggalMulai: '2025-01-01',
+          tanggalAkhir: null,
+          jamMulai: sch.jamMulai,
+          toleransiMenit: sch.toleransiMenit,
+          status: 'aktif',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        addedSchedules += 1;
+      }
+    }
+  }
+
+  db.seedVersion = CURRENT_SEED_VERSION;
+  return { addedTeachers, addedSchedules };
 }
 
 async function createInitialDb(): Promise<LocalDatabaseSchema> {
@@ -244,13 +402,13 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
     aksi: 'INISIALISASI',
     entitas: 'Sistem',
     entitasId: null,
-    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 6 program mengajar, dan 4 kategori shift.',
+    detail: 'Database lokal browser diinisialisasi dengan 1 akun Admin bawaan, 3 akun guru contoh beserta jadwal Senin–Minggu, 6 program mengajar, dan 4 kategori shift.',
     timestamp: nowIso,
     tanggal: nowParts.tanggal,
     waktu: nowParts.waktu,
   };
 
-  return {
+  const db: LocalDatabaseSchema = {
     settings: {
       namaInstansi: 'TPQ Al-Hijrah',
       subjudul: 'Sistem Absensi Mandiri Guru TPQ Al-Hijrah',
@@ -273,7 +431,27 @@ async function createInitialDb(): Promise<LocalDatabaseSchema> {
       programSeq: 6,
       shiftSeq: 4,
     },
+    seedVersion: CURRENT_SEED_VERSION,
   };
+
+  await applyDefaultTeachersSeed(db);
+  return db;
+}
+
+async function ensureSeedMigration(db: LocalDatabaseSchema): Promise<LocalDatabaseSchema> {
+  if ((db.seedVersion ?? 1) >= CURRENT_SEED_VERSION) return db;
+  const { addedTeachers, addedSchedules } = await applyDefaultTeachersSeed(db);
+  if (addedTeachers > 0 || addedSchedules > 0) {
+    addAuditLog(
+      db,
+      { id: 'system', namaLengkap: 'Sistem HADIR TPQ', role: 'system' },
+      'SEED_DATA_GURU',
+      'Sistem',
+      `Menambahkan ${addedTeachers} akun guru contoh dan ${addedSchedules} jadwal mengajar harian (Senin–Minggu).`
+    );
+  }
+  writeStorage(db);
+  return db;
 }
 
 async function getDb(): Promise<LocalDatabaseSchema> {
@@ -282,7 +460,7 @@ async function getDb(): Promise<LocalDatabaseSchema> {
     const raw = localStorage.getItem(DB_KEY);
     if (raw) {
       const parsed = normalizeDb(JSON.parse(raw));
-      if (parsed) return parsed;
+      if (parsed) return await ensureSeedMigration(parsed);
     }
   } catch {
     // Attempt backup recovery below
@@ -293,6 +471,7 @@ async function getDb(): Promise<LocalDatabaseSchema> {
     if (backupRaw) {
       const recovered = normalizeDb(JSON.parse(backupRaw));
       if (recovered) {
+        await ensureSeedMigration(recovered);
         writeStorage(recovered);
         return recovered;
       }
