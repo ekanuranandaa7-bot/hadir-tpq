@@ -1,0 +1,6 @@
+{
+  "name": "HADIR TPQ",
+  "description": "Sistem Absensi Mandiri Guru TPQ Al-Hijrah berbasis QR Code dinamis, jadwal per sesi, badal, koreksi absensi, dan rekap laporan.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
